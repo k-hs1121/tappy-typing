@@ -98,6 +98,91 @@ function updateDetail({ids,key,type}){
  const back=document.createElement('button');back.textContent='← 추가 내역으로';back.onclick=()=>{modal.close();updates()};$('#content').append(back)
 }
 
+// Only parse the two JSON payloads. Never render or run the user's HTML.
+const builtInBook=library.length>0;
+const bookDatabase='tappy-local-library-v1';
+let linkedBook=false;
+function extractPersonalBook(text){
+ function payload(id){
+  const header=new RegExp('<script\\s+(?=[^>]*\\bid="'+id+'")(?=[^>]*\\btype="application/json")[^>]*>','i').exec(text);
+  if(!header)throw Error('missing data');
+  const start=header.index+header[0].length;
+  const end=text.indexOf('<\/script>',start);
+  if(end<start)throw Error('incomplete data');
+  return JSON.parse(text.slice(start,end));
+ }
+ const chapters=payload('library'),audio=payload('recordings');
+ const str=s=>typeof s==='string'&&s.length>0;
+ const isChunk=a=>Array.isArray(a)&&a.length===5&&a.slice(0,4).every(str)&&Array.isArray(a[4])&&a[4].every(str);
+ const isEntry=r=>[r.word,r.reading,r.part,r.meaning,r.sentence,r.extra].every(str)&&
+  Array.isArray(r.analysis)&&r.analysis.every(isChunk);
+ if(!Array.isArray(chapters)||!chapters.length||!chapters.every(c=>Number.isInteger(c.unit)&&c.unit>0&&
+   str(c.name)&&str(c.title)&&str(c.code)&&Array.isArray(c.rows)&&c.rows.length&&c.rows.every(isEntry)))throw Error('invalid chapters');
+ const clips=Object.create(null);
+ for(const chapter of chapters)for(const r of chapter.rows){
+  for(const s of [r.word,r.sentence,r.extra]){
+   if(!str(audio[s])||!/^[a-zA-Z0-9+/]+=*$/.test(audio[s]))throw Error('missing audio');
+   clips[s]=audio[s]
+  }
+ }
+ return {chapters,clips}
+}
+async function bookStorage(data){
+ const db=await new Promise((resolve,reject)=>{
+  const req=indexedDB.open(bookDatabase,1);
+  req.onupgradeneeded=()=>req.result.createObjectStore('library');
+  req.onerror=()=>reject(req.error);
+  req.onsuccess=()=>resolve(req.result)
+ });
+ try{
+  return await new Promise((resolve,reject)=>{
+   const tx=db.transaction('library',data?'readwrite':'readonly');
+   const store=tx.objectStore('library');
+   const req=data?store.put(data,'personal'):store.get('personal');
+   tx.oncomplete=()=>resolve(req.result);
+   tx.onabort=()=>reject(tx.error)
+  })
+ }finally{db.close()}
+}
+async function connectBook(file,message){
+ if(!file)return;
+ if(file.size>90*1024*1024){message.textContent='90MB 이하의 Tappy 개인용 파일을 선택해 주세요.';return}
+ message.textContent='교재와 음성을 확인하고 있어요…';
+ let data;
+ try{data=extractPersonalBook(await file.text())}catch{
+  message.textContent='교재와 음성이 포함된 개인용 Tappy.html을 선택해 주세요. 일반 단어장은 아래의 단어장 가져오기를 이용하세요.';return
+ }
+ if(linkedBook){
+  const prior=library.flatMap(c=>c.rows),next=data.chapters.flatMap(c=>c.rows);
+  if(!prior.every((r,i)=>next[i]?.word===r.word&&next[i]?.sentence===r.sentence)){
+   message.textContent='기존 교재의 단어나 순서가 달라 연결을 유지했어요. 단어장 가져오기로 새 항목을 추가해 주세요.';return
+  }
+ }
+ try{
+  await bookStorage(data);
+  location.reload()
+ }catch{
+  message.textContent='이 브라우저에 교재를 저장하지 못했어요. 저장 공간과 브라우저 설정을 확인하거나 Tappy.html을 직접 열어 주세요.'
+ }
+}
+function connectionUI(){
+ if(builtInBook)return;
+ const panel=$('#libraryPanel');
+ const empty=!personal().length;
+ const area=document.createElement('div');
+ area.className='bookLink'+(empty?' empty':'');
+ area.innerHTML='<input id="bookLinkFile" hidden type="file" accept=".html,.htm,text/html"><button id="bookLinkButton"></button><small role="status" id="bookLinkInfo"></small>';
+ const button=area.querySelector('button'),message=area.querySelector('small'),file=area.querySelector('input');
+ button.innerHTML=icon('book')+(linkedBook?'개인 교재 연결됨 · 파일 업데이트':'개인 교재 연결');
+ message.textContent=linkedBook?'이 브라우저에 저장됨': '개인용 Tappy.html을 한 번 선택하세요. 교재와 음성은 이 브라우저에만 저장됩니다.';
+ button.onclick=()=>file.click();
+ file.onchange=()=>connectBook(file.files[0],message);
+ if(empty){
+  panel.querySelectorAll('.bookChoice,#lookup,#chapters').forEach(el=>el.hidden=true);
+  panel.prepend(area)
+ }else panel.insertBefore(area,$('#importMore'))
+}
+
 function bookMenu(){
  const c=current();
  openMenu(t('books'),[]);
@@ -161,7 +246,7 @@ function bookMenu(){
  $('#bySentence').onclick=()=>{word=false;refresh()};
  $('#lookup').oninput=refresh;
  $('#importMore').onclick=()=>{modal.close();importBook()};
- refresh()
+ refresh();connectionUI()
 }
 function bookDetails(c){
  const pronunciation=[c.part,c.reading].filter(Boolean).join(' · ');
@@ -275,6 +360,9 @@ function importBook(){
  }
  file.onchange=async()=>{
   const f=file.files[0];if(!f)return;
+  if(!builtInBook&&/\.html?$/i.test(f.name)&&f.size>4000000){
+   await connectBook(f,feedback);return
+  }
   if(f.size>4000000){feedback.textContent='4MB 이하의 표를 사용해 주세요.';return}
   paste.value=await f.text();refresh()
  };

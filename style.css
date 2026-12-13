@@ -173,3 +173,9 @@ main{margin-top:clamp(14px,2.6vh,30px)}
 .newList{max-height:42vh;overflow:auto}
 #content .newList button{padding:10px}
 @media(max-width:420px){#libraryPanel .bookChoice button{font-size:13px}}
+.bookLink{display:grid;justify-items:center;gap:6px;text-align:center}
+.bookLink.empty{padding:18px 12px;background:#fff6e9;border-radius:16px;gap:12px}
+#content .bookLink small{margin:0;line-height:1.6;word-break:keep-all}
+#content #bookLinkButton{justify-content:center;padding:10px;color:#b74c25;background:#fff3e8}
+#content .empty #bookLinkButton{color:white;background:#df582d;box-shadow:0 3px #b94320;max-width:230px;padding:13px}
+#libraryPanel:has(.bookLink:not(.empty)) #chapters{max-height:30vh}

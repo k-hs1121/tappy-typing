@@ -26,11 +26,6 @@ try{
  state.saves=state.saves.map(s=>typeof s==='number'?'en:0:'+s:s);
  state.records=state.records.map(r=>({...r,key:r.key||'en:0:'+r.id}));
 }catch{}
-const firstVisit=!state.libraryVersion;
-restoreBooks();
-const version=new URLSearchParams(location.search).get('version')||document.body.dataset.start;
-if(version){state.id=version==='level'?62:0;state.word=false;state.mode=0}
-else if(firstVisit&&library.length&&state.id<bookStart){state.word=true;state.mode=0;state.id=bookStart}
 function store(){try{localStorage.tappy2=JSON.stringify(state)}catch{}}
 let target,pos,wrong,mistakes,shown,done,expanded,helped,ctx,review=null,reviewTitle="",composing=false,serial=0;
 const current=()=>lessons[state.id], data=()=>itemData(current(),state.word);
@@ -332,6 +327,7 @@ function commitIME(){
 ime.oninput=e=>{if(!e.isComposing)commitIME()};
 ime.onbeforeinput=e=>{if(!composing&&e.inputType==='deleteContentBackward'&&!ime.value){e.preventDefault();input('Backspace')}};
 document.addEventListener('keydown',e=>{
+ if(!target)return;
  if(modal.open||e.metaKey||e.ctrlKey||e.isComposing||composing)return;
  if(e.altKey){if(e.code==='KeyS'){e.preventDefault();listen()}return}
  if(['Enter',' '].includes(e.key)&&e.target.matches('button:focus-visible')&&e.target.tabIndex!==-1)return;
@@ -344,4 +340,38 @@ document.addEventListener('keydown',e=>{
 });
 document.addEventListener('click',e=>{if(e.detail&&e.target.closest('button')&&!modal.open)document.activeElement.blur()});
 matchMedia('(min-width:761px)').onchange=()=>{keyboard();draw()};
-load();
+
+function showBookRoute(){
+ if(location.hash!=='#books'||!target)return;
+ history.replaceState(null,'',location.pathname+location.search);
+ if(!modal.open)bookMenu()
+}
+window.addEventListener('hashchange',showBookRoute);
+async function startApp(){
+ if(!builtInBook){
+  document.body.inert=true;
+  try{
+   const data=await bookStorage();
+   if(data){
+    library.push(...data.chapters);
+    for(const [key,clip] of Object.entries(data.clips))recordings[key]=clip;
+    linkedBook=true
+   }
+  }catch{
+   if(state.embeddedCount>0){
+    document.body.inert=false;
+    $('#status').textContent='개인 교재를 읽을 수 없습니다. 저장소 접근을 허용한 뒤 새로고침해 주세요.';
+    return
+   }
+  }finally{document.body.inert=false}
+ }
+const firstVisit=!state.libraryVersion;
+restoreBooks();
+const version=new URLSearchParams(location.search).get('version')||document.body.dataset.start;
+if(version){state.id=version==='level'?62:0;state.word=false;state.mode=0}
+else if(firstVisit&&library.length&&state.id<bookStart){state.word=true;state.mode=0;state.id=bookStart}
+
+ load();
+ showBookRoute()
+}
+startApp();
